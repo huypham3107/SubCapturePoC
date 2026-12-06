@@ -254,7 +254,7 @@ class CaptureService : Service() {
                 val crop = Bitmap.createBitmap(bmp, 0, top, w, h - top)
                 val rec = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
                 val res = Tasks.await(rec.process(InputImage.fromBitmap(crop, 0)))
-                val text = res.text.replace('\n', ' / ').trim()
+                val text = res.text.replace("\n", " / ").trim()
                 LogBus.add("CAP OCR@${sec}s: " + if (text.isEmpty()) "(không thấy chữ)" else "\"$text\"")
             } catch (e: Exception) {
                 LogBus.add("CAP OCR lỗi: ${e.message}")
