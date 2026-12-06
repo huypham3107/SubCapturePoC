@@ -2,7 +2,12 @@ package dev.subcapture.poc
 
 import android.app.Activity
 import android.content.ComponentName
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.BitmapFactory
+import android.media.projection.MediaProjectionManager
+import android.os.Build
 import android.graphics.Typeface
 import android.os.Bundle
 import android.provider.Settings
@@ -11,6 +16,7 @@ import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -21,6 +27,9 @@ class MainActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var logView: TextView
     private lateinit var logScroll: ScrollView
+    private lateinit var preview: ImageView
+
+    companion object { private const val REQ_CAPTURE = 42; private const val REQ_PERMS = 43 }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -38,6 +47,8 @@ class MainActivity : Activity() {
         root.addView(btn("1. Mở cài đặt Trợ năng (bật SubCapture PoC)") {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
         })
+
+        root.addView(btn("2. TEST chụp màn hình + thu âm (10 giây)") { startCaptureTest() })
 
         val filterEdit = EditText(this).apply {
             hint = "Lọc package, vd: com.netflix, vieon (trống = tất cả)"
@@ -63,6 +74,9 @@ class MainActivity : Activity() {
         row.addView(btn("Xoá log") { LogBus.clear() }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
         root.addView(row)
 
+        preview = ImageView(this).apply { adjustViewBounds = true }
+        root.addView(preview, LinearLayout.LayoutParams(MATCH_PARENT, (140 * resources.displayMetrics.density).toInt()))
+
         logView = TextView(this).apply {
             textSize = 11f
             typeface = Typeface.MONOSPACE
@@ -79,6 +93,45 @@ class MainActivity : Activity() {
         status.text = if (isServiceEnabled()) "● Service: ĐANG BẬT" else "○ Service: CHƯA BẬT"
         LogBus.listener = { renderLog() }
         renderLog()
+        CaptureService.lastFrame?.takeIf { it.exists() }?.let { f ->
+            val opts = BitmapFactory.Options().apply { inSampleSize = 4 }
+            preview.setImageBitmap(BitmapFactory.decodeFile(f.absolutePath, opts))
+        }
+    }
+
+    private fun startCaptureTest() {
+        if (CaptureService.running) { toast("Đang test, chờ chút"); return }
+        val need = mutableListOf<String>()
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED)
+            need += Manifest.permission.RECORD_AUDIO
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
+            need += Manifest.permission.POST_NOTIFICATIONS
+        if (need.isNotEmpty()) { requestPermissions(need.toTypedArray(), REQ_PERMS); return }
+        val mpm = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+        @Suppress("DEPRECATION")
+        startActivityForResult(mpm.createScreenCaptureIntent(), REQ_CAPTURE)
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQ_PERMS) {
+            if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) startCaptureTest()
+            else toast("Cần quyền Micro/Ghi âm để thu tiếng app khác")
+        }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        @Suppress("DEPRECATION")
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQ_CAPTURE) return
+        if (resultCode != RESULT_OK || data == null) { toast("Đã huỷ quyền ghi màn hình"); return }
+        LogBus.add("CAP ▶ đã cấp quyền — mở app phim NGAY và cho phát có phụ đề")
+        val i = Intent(this, CaptureService::class.java)
+            .putExtra(CaptureService.EXTRA_CODE, resultCode)
+            .putExtra(CaptureService.EXTRA_DATA, data)
+        if (Build.VERSION.SDK_INT >= 26) startForegroundService(i) else startService(i)
     }
 
     override fun onPause() {
